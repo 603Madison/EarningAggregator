@@ -1,0 +1,6 @@
+[
+ {"dst":"default","gateway":"192.168.20.254","dev":"eth0.20","protocol":"static","metric":300,"flags":[]},
+ {"dst":"default","gateway":"192.168.20.1","dev":"eth0.20","protocol":"dhcp","prefsrc":"192.168.20.5","metric":100,"flags":[]},
+ {"dst":"default","gateway":"192.168.1.1","dev":"wlan0","protocol":"dhcp","prefsrc":"192.168.1.50","metric":600,"flags":[]},
+ {"dst":"default","gateway":"10.88.0.254","dev":"podman0","protocol":"static","metric":50,"flags":[]}
+]

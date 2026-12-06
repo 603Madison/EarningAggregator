@@ -1,0 +1,12 @@
+[
+ {"ifindex":1,"ifname":"lo","flags":["LOOPBACK","UP","LOWER_UP"],"mtu":65536,"operstate":"UNKNOWN","link_type":"loopback","address":"00:00:00:00:00:00"},
+ {"ifindex":3,"ifname":"wlan0","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","link_type":"ether","address":"dc:a6:32:00:00:02"},
+ {"ifindex":4,"link":"eth0","ifname":"eth0.20","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","link_type":"ether","address":"dc:a6:32:00:00:01","linkinfo":{"info_kind":"vlan","info_data":{"protocol":"802.1Q","id":20,"flags":["REORDER_HDR"]}}},
+ {"ifindex":5,"link":"eth0","ifname":"eth0.30","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","link_type":"ether","address":"dc:a6:32:00:00:01","linkinfo":{"info_kind":"vlan","info_data":{"protocol":"802.1Q","id":30,"flags":["REORDER_HDR"]}}},
+ {"ifindex":6,"ifname":"podman0","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","link_type":"ether","address":"6a:00:00:00:00:01","linkinfo":{"info_kind":"bridge","info_data":{}}},
+ {"ifindex":7,"link_index":6,"ifname":"veth0a1b2c3","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","link_type":"ether","address":"6a:00:00:00:00:02","linkinfo":{"info_kind":"veth"}},
+ {"ifindex":8,"ifname":"docker0","flags":["NO-CARRIER","BROADCAST","MULTICAST","UP"],"mtu":1500,"operstate":"DOWN","link_type":"ether","address":"02:42:00:00:00:01","linkinfo":{"info_kind":"bridge","info_data":{}}},
+ {"ifindex":9,"ifname":"br-0123abcd","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","link_type":"ether","address":"02:42:00:00:00:02","linkinfo":{"info_kind":"bridge","info_data":{}}},
+ {"ifindex":10,"ifname":"cni-podman1","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","link_type":"ether","address":"02:42:00:00:00:03","linkinfo":{"info_kind":"bridge","info_data":{}}},
+ {"ifindex":11,"ifname":"bad name;rm -rf","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","link_type":"ether","address":"02:42:00:00:00:04"}
+]

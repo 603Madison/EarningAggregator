@@ -1,0 +1,7 @@
+[
+ {"ifindex":1,"ifname":"lo","flags":["LOOPBACK","UP","LOWER_UP"],"mtu":65536,"operstate":"UNKNOWN","addr_info":[{"family":"inet","local":"127.0.0.1","prefixlen":8,"scope":"host","label":"lo","valid_life_time":4294967295,"preferred_life_time":4294967295}]},
+ {"ifindex":3,"ifname":"wlan0","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","addr_info":[{"family":"inet","local":"192.168.1.50","prefixlen":24,"broadcast":"192.168.1.255","scope":"global","dynamic":true,"label":"wlan0","valid_life_time":86000,"preferred_life_time":86000}]},
+ {"ifindex":4,"link":"eth0","ifname":"eth0.20","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","addr_info":[{"family":"inet","local":"192.168.20.5","prefixlen":24,"broadcast":"192.168.20.255","scope":"global","dynamic":true,"label":"eth0.20","valid_life_time":3500,"preferred_life_time":3500}]},
+ {"ifindex":5,"link":"eth0","ifname":"eth0.30","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","addr_info":[{"family":"inet","local":"192.168.30.7","prefixlen":24,"broadcast":"192.168.30.255","scope":"global","label":"eth0.30","valid_life_time":4294967295,"preferred_life_time":4294967295}]},
+ {"ifindex":6,"ifname":"podman0","flags":["BROADCAST","MULTICAST","UP","LOWER_UP"],"mtu":1500,"operstate":"UP","addr_info":[{"family":"inet","local":"10.88.0.1","prefixlen":16,"broadcast":"10.88.255.255","scope":"global","label":"podman0","valid_life_time":4294967295,"preferred_life_time":4294967295}]}
+]
