@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"sort"
 	"strconv"
@@ -258,13 +259,17 @@ func (f *Fake) ListContainers(context.Context) ([]ContainerStatus, error) {
 	return out, nil
 }
 
-// Logs implements Engine: the text set with SetLogs, or "".
+// Logs implements Engine: the text set with SetLogs (or "") for a container
+// that exists, and a not-found error for one that does not.
 func (f *Fake) Logs(_ context.Context, name string, tail int) (string, error) {
 	if err := f.enter("Logs", name+" "+strconv.Itoa(tail), ""); err != nil {
 		return "", err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if _, ok := f.containers[name]; !ok {
+		return "", fmt.Errorf("engine: container %s not found", name)
+	}
 	return f.logs[name], nil
 }
 

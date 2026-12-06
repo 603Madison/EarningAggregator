@@ -1,6 +1,7 @@
-// Package engine talks to the container engine through its Docker-compatible
-// unix-socket API (rootful Podman first, Docker also works). Docker is the
-// real client, Fake an in-memory stand-in for tests.
+// Package engine talks to a container engine over its unix socket. The client
+// (Docker) speaks the Docker-compatible API that rootful Podman provides, with
+// a few Podman-only calls where that API falls short. It has not been tested
+// against a real engine yet. Fake is an in-memory stand-in for tests.
 package engine
 
 import (
@@ -31,9 +32,11 @@ type NetworkSpec struct {
 	Subnet netip.Prefix
 }
 
-// ContainerSpec is one provider container. Args is passed to the container
-// as-is, one argument per element, and may hold the provider password: it is
-// never logged and never put in an error.
+// ContainerSpec is one provider container. Name, Image and Network are
+// required (an empty Network would mean the default bridge, which bypasses the
+// per-connection routing). Args is passed to the container as-is, one argument
+// per element, and may hold the provider password: it is never logged and never
+// put in an error.
 type ContainerSpec struct {
 	Name        string
 	Image       string
@@ -62,9 +65,11 @@ type Engine interface {
 	EnsureNetwork(ctx context.Context, spec NetworkSpec) error
 	// RemoveNetwork removes a network; a missing one is success.
 	RemoveNetwork(ctx context.Context, name string) error
-	// EnsureContainer creates the container if it is missing, recreates it
-	// if its earnings.hash label differs from the spec's, and starts it if
-	// it is not running.
+	// EnsureContainer creates the container if it is missing and starts it
+	// if it is not running. A container this service created (label
+	// earnings.managed=true) whose earnings.hash label differs from the
+	// spec's is recreated. A container with that name that is not managed
+	// is an error and is left untouched.
 	EnsureContainer(ctx context.Context, spec ContainerSpec) error
 	// StopContainer stops a container; a missing one is success.
 	StopContainer(ctx context.Context, name string) error
@@ -131,6 +136,10 @@ func validateContainer(spec ContainerSpec) error {
 		return errors.New("engine: container name is empty")
 	case spec.Image == "":
 		return fmt.Errorf("engine: container %s: image is empty", spec.Name)
+	case spec.Network == "":
+		// An empty network is the default bridge, which would let the
+		// container bypass the per-connection routing.
+		return fmt.Errorf("engine: container %s: network is empty", spec.Name)
 	}
 	return nil
 }

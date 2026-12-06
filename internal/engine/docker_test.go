@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +95,13 @@ func (s *sim) respond(key string, status int, body string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.overrides[key] = simResp{status, body}
+}
+
+// unrespond removes an override set with respond.
+func (s *sim) unrespond(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.overrides, key)
 }
 
 func (s *sim) setPingFail(v bool) {
@@ -549,6 +557,60 @@ func TestPodmanProbeIsCachedAndErrorsAreNotCached(t *testing.T) {
 	}
 }
 
+func TestPodmanProbeAnswersOtherThan200Or404AreErrorsAndNotCached(t *testing.T) {
+	s, d := newSim(t, true)
+	ctx := context.Background()
+	spec := NetworkSpec{Name: "a", Subnet: netip.MustParsePrefix("172.30.1.0/24")}
+
+	// A 5xx, 401 or 403 from the probe says nothing about the engine. Treating
+	// it as "not Podman" would create the network with DNS on and never repair it.
+	for _, status := range []int{500, 503, 401, 403} {
+		s.respond("GET /libpod/_ping", status, `{"message":"try later"}`)
+		err := d.EnsureNetwork(ctx, spec)
+		if err == nil {
+			t.Fatalf("probe answering %d must be an error", status)
+		}
+		if !strings.Contains(err.Error(), "/libpod/_ping") || !strings.Contains(err.Error(), strconv.Itoa(status)) {
+			t.Errorf("error %q does not name the probe and status %d", err, status)
+		}
+		if s.networkCount() != 0 {
+			t.Fatalf("a network was created after the probe answered %d", status)
+		}
+	}
+	s.takeRequests()
+
+	// Once the engine answers properly, the next call works, as Podman.
+	s.unrespond("GET /libpod/_ping")
+	if err := d.EnsureNetwork(ctx, spec); err != nil {
+		t.Fatalf("after the probe recovered: %v", err)
+	}
+	reqs := s.takeRequests()
+	if len(s.find(reqs, "GET /libpod/_ping")) != 1 || len(s.find(reqs, "POST /libpod/networks/create")) != 1 {
+		t.Fatalf("expected one probe and a libpod create, got %v", reqs)
+	}
+	if len(s.find(reqs, "POST /v1.41/networks/create")) != 0 {
+		t.Fatal("compatible create used after a failed probe")
+	}
+}
+
+func TestPodmanProbe404IsAnAnswerAndIsCached(t *testing.T) {
+	s, d := newSim(t, false)
+	ctx := context.Background()
+	for i, name := range []string{"a", "b"} {
+		spec := NetworkSpec{Name: name, Subnet: netip.MustParsePrefix("172.30." + string(rune('1'+i)) + ".0/24")}
+		if err := d.EnsureNetwork(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reqs := s.takeRequests()
+	if n := len(s.find(reqs, "GET /libpod/_ping")); n != 1 {
+		t.Fatalf("probe calls = %d, want 1", n)
+	}
+	if n := len(s.find(reqs, "POST /v1.41/networks/create")); n != 2 {
+		t.Fatalf("compatible creates = %d, want 2", n)
+	}
+}
+
 func TestListNetworksReturnsOnlyManagedSorted(t *testing.T) {
 	s, d := newSim(t, true)
 	ctx := context.Background()
@@ -769,6 +831,51 @@ func TestEnsureContainerDifferentSpecRecreates(t *testing.T) {
 	cmd, _ := c.create["Cmd"].([]any)
 	if len(cmd) != len(changed.Args) || cmd[len(cmd)-1] != "-extra" {
 		t.Errorf("recreated with Cmd %v", cmd)
+	}
+}
+
+func TestEnsureContainerRefusesAContainerItDoesNotManage(t *testing.T) {
+	for name, labels := range map[string]map[string]string{
+		"no labels":       nil,
+		"other labels":    {"app": "someone-else"},
+		"managed false":   {LabelManaged: "false"},
+		"hash but no tag": {LabelHash: specHash(testSpec())},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, d := newSim(t, true)
+			spec := testSpec()
+			s.addContainer(spec.Name, labels, true)
+			s.takeRequests()
+
+			err := d.EnsureContainer(context.Background(), spec)
+			if err == nil {
+				t.Fatal("expected an error: the container is not ours")
+			}
+			for _, want := range []string{spec.Name, "not managed"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q lacks %q", err, want)
+				}
+			}
+			if got, want := s.seq(), []string{"GET /v1.41/containers/earn-1-hg/json"}; !slices.Equal(got, want) {
+				t.Fatalf("requests = %v, want only the inspect (no stop, delete, create or start)", got)
+			}
+			if c := s.container(spec.Name); c == nil || !c.running {
+				t.Fatalf("the foreign container was disturbed: %+v", c)
+			}
+		})
+	}
+}
+
+func TestEnsureContainerRefusesAnEmptyNetworkWithoutCallingTheEngine(t *testing.T) {
+	s, d := newSim(t, true)
+	spec := testSpec()
+	spec.Network = ""
+	err := d.EnsureContainer(context.Background(), spec)
+	if err == nil || !strings.Contains(err.Error(), "network") {
+		t.Fatalf("err = %v, want one about the missing network", err)
+	}
+	if reqs := s.takeRequests(); len(reqs) != 0 {
+		t.Fatalf("the engine was called: %v", reqs)
 	}
 }
 

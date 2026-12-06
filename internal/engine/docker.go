@@ -31,9 +31,10 @@ const (
 )
 
 // Docker is an Engine backed by the container engine's unix socket. It speaks
-// the Docker-compatible API (v1.41), which rootful Podman serves too. It has
-// no overall timeout, because image pulls are long: callers bound calls with
-// the context. It is safe for concurrent use.
+// the Docker-compatible API (v1.41) that rootful Podman provides, and has not
+// been tested against a real engine yet. It has no overall timeout, because
+// image pulls are long: callers bound calls with the context. It is safe for
+// concurrent use.
 type Docker struct {
 	client *http.Client
 
@@ -131,8 +132,10 @@ func snippet(b []byte) string {
 
 func esc(name string) string { return url.PathEscape(name) }
 
-// isPodman probes once whether the engine is Podman (GET /libpod/_ping answers
-// 200) and remembers the answer. A failed probe is returned, not remembered.
+// isPodman probes once whether the engine is Podman and remembers the answer.
+// GET /libpod/_ping answering 200 means Podman and 404 means it is not. Any
+// other status (a 5xx, 401, 403) or a transport error says nothing about the
+// engine: it is returned and not remembered, so the next call probes again.
 func (d *Docker) isPodman(ctx context.Context) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -140,7 +143,7 @@ func (d *Docker) isPodman(ctx context.Context) (bool, error) {
 		return d.podman, nil
 	}
 	status, _, err := d.do(ctx, http.MethodGet, "/libpod/_ping", nil, nil, http.StatusOK, http.StatusNotFound)
-	if err != nil && status == 0 {
+	if err != nil {
 		return false, err
 	}
 	d.probed, d.podman = true, status == http.StatusOK
@@ -283,7 +286,9 @@ func (d *Docker) inspect(ctx context.Context, ref string) (info containerInfo, f
 	return info, true, nil
 }
 
-// EnsureContainer implements Engine.
+// EnsureContainer implements Engine. It only ever replaces a container this
+// service created: one with the same name but without earnings.managed=true is
+// refused and left alone.
 func (d *Docker) EnsureContainer(ctx context.Context, spec ContainerSpec) error {
 	if err := validateContainer(spec); err != nil {
 		return err
@@ -300,13 +305,16 @@ func (d *Docker) ensureContainer(ctx context.Context, spec ContainerSpec) error 
 		return err
 	}
 	if found {
+		if info.Config.Labels[LabelManaged] != "true" {
+			return fmt.Errorf("container %s is not managed by this app (no %s=true label); refusing to touch it", spec.Name, LabelManaged)
+		}
 		if info.Config.Labels[LabelHash] == specHash(spec) {
 			if info.State.Running {
 				return nil
 			}
 			return d.start(ctx, spec.Name)
 		}
-		// The spec changed: replace the container.
+		// The spec changed: replace our container.
 		if err := d.StopContainer(ctx, spec.Name); err != nil {
 			return err
 		}

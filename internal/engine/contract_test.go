@@ -23,6 +23,7 @@ var contractChecks = []contractCheck{
 	{"recreate", checkRecreate},
 	{"sorted", checkListsAreSorted},
 	{"bad", checkBadSpecs},
+	{"logs", checkLogsOfAMissingContainer},
 }
 
 func TestContractDocker(t *testing.T) {
@@ -193,6 +194,14 @@ func checkBadSpecs(t *testing.T, e Engine) {
 	if err := e.EnsureContainer(ctx, ContainerSpec{Name: "x"}); err == nil {
 		t.Error("a container without an image must be refused")
 	}
+	// An empty network means the default bridge, which would bypass the
+	// per-connection routing.
+	if err := e.EnsureContainer(ctx, ContainerSpec{Name: "x", Image: "y"}); err == nil || !strings.Contains(err.Error(), "network") {
+		t.Errorf("a container without a network must be refused, got %v", err)
+	}
+	if got, _ := e.ListContainers(ctx); len(got) != 0 {
+		t.Errorf("a refused spec created %+v", got)
+	}
 	if err := e.EnsureNetwork(ctx, NetworkSpec{Name: "x"}); err == nil {
 		t.Error("a network without a subnet must be refused")
 	}
@@ -201,5 +210,25 @@ func checkBadSpecs(t *testing.T, e Engine) {
 	}
 	if err := e.EnsureNetwork(ctx, NetworkSpec{Name: "x", Subnet: netip.MustParsePrefix("fd00::/64")}); err == nil {
 		t.Error("an IPv6 subnet must be refused")
+	}
+}
+
+func checkLogsOfAMissingContainer(t *testing.T, e Engine) {
+	ctx := context.Background()
+	_, err := e.Logs(ctx, "ghost", 10)
+	if err == nil || !strings.Contains(err.Error(), "not found") || !strings.Contains(err.Error(), "ghost") {
+		t.Fatalf("Logs of a missing container: err = %v, want one saying ghost was not found", err)
+	}
+	if err := e.EnsureContainer(ctx, testSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Logs(ctx, testSpec().Name, 10); err != nil {
+		t.Fatalf("Logs of an existing container: %v", err)
+	}
+	if err := e.RemoveContainer(ctx, testSpec().Name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Logs(ctx, testSpec().Name, 10); err == nil {
+		t.Fatal("Logs of a removed container must fail")
 	}
 }

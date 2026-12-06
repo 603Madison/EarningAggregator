@@ -175,6 +175,11 @@ func TestFakeFailNextFailsOnlyTheNextCallToThatMethod(t *testing.T) {
 func TestFakeLogsAndPullAreRecorded(t *testing.T) {
 	f := NewFake(nil)
 	ctx := context.Background()
+	spec := testSpec()
+	spec.Name = "c1"
+	if err := f.EnsureContainer(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := f.Logs(ctx, "c1", 20); err != nil || out != "" {
 		t.Fatalf("Logs with nothing set = %q, %v", out, err)
 	}
@@ -185,7 +190,7 @@ func TestFakeLogsAndPullAreRecorded(t *testing.T) {
 	if err := f.PullImage(ctx, "docker.io/honeygain/honeygain:1.0"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Logs c1 20", "Logs c1 20", "PullImage docker.io/honeygain/honeygain:1.0"}
+	want := []string{"EnsureContainer c1", "Logs c1 20", "Logs c1 20", "PullImage docker.io/honeygain/honeygain:1.0"}
 	if got := f.Calls(); !slices.Equal(got, want) {
 		t.Fatalf("Calls = %q, want %q", got, want)
 	}
