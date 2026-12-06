@@ -127,6 +127,9 @@ func TestCreateConnection_Validation(t *testing.T) {
 		{"valid with spaces dots dashes", "Pi fiber 2.0-a_b", "wlan0", "", ""},
 		{"valid 32 chars", strings.Repeat("a", 32), "eth0", "", ""},
 		{"valid 15-char iface", "A", strings.Repeat("e", 15), "", ""},
+		{"valid underscore-led iface", "A", "_x", "", ""},
+		{"valid vlan iface", "A", "eth0.20", "", ""},
+		{"valid dashed iface", "A", "br-lan", "", ""},
 		{"valid gateway", "A", "eth0", "192.168.1.1", ""},
 		{"empty name", "", "eth0", "", "name"},
 		{"33-char name", long, "eth0", "", "name"},
@@ -137,6 +140,9 @@ func TestCreateConnection_Validation(t *testing.T) {
 		{"newline name", "a\nb", "eth0", "", "name"},
 		{"trailing newline name", "abc\n", "eth0", "", "name"},
 		{"empty iface", "A", "", "", "iface"},
+		{"leading dash iface", "A", "-x", "", "iface"},
+		{"dot iface", "A", ".", "", "iface"},
+		{"dot dot iface", "A", "..", "", "iface"},
 		{"16-char iface", "A", strings.Repeat("e", 16), "", "iface"},
 		{"injection iface", "A", "eth0; drop", "", "iface"},
 		{"quote iface", "A", `a"b`, "", "iface"},
@@ -702,5 +708,25 @@ func TestIPCheckURL(t *testing.T) {
 	}
 	if got := f.st.IPCheckURL(ctx); got != "https://api.ipify.org" {
 		t.Fatalf("after clearing = %q, want the default", got)
+	}
+}
+
+// Later tasks store the admin hash, the IP-echo URL and the Honeygain account
+// under these exact names; the validators must keep accepting them.
+func TestNamesLaterTasksUse(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if err := f.st.SetSetting(ctx, "admin.hash", "$argon2id$v=19$m=65536,t=1,p=4$c2FsdA$aGFzaA"); err != nil {
+		t.Fatalf("SetSetting(admin.hash): %v", err)
+	}
+	if err := f.st.SetSetting(ctx, "ipcheck.url", "https://api.ipify.org"); err != nil {
+		t.Fatalf("SetSetting(ipcheck.url): %v", err)
+	}
+	if err := f.st.SaveAccount(ctx, "honeygain", map[string]string{"email": "a@b.c", "password": "pw"}); err != nil {
+		t.Fatalf("SaveAccount(honeygain): %v", err)
+	}
+	c := mustConn(t, f.st, "Fiber", "eth0.20")
+	if _, err := f.st.UpsertDevice(ctx, c.ID, "honeygain", "pi-fiber", WantedRunning); err != nil {
+		t.Fatalf("UpsertDevice(honeygain): %v", err)
 	}
 }

@@ -71,7 +71,7 @@ func notFound(what string) error { return &notFoundError{what: what} }
 // trailing newline does not slip through.
 var (
 	connNameRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$`)
-	ifaceRE      = regexp.MustCompile(`^[A-Za-z0-9._-]{1,15}$`)
+	ifaceRE      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,14}$`)
 	deviceNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`)
 	providerRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 	settingKeyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -86,7 +86,7 @@ func validateConnName(s string) error {
 
 func validateIface(s string) error {
 	if !ifaceRE.MatchString(s) {
-		return invalid("iface", "use 1 to 15 letters, digits, dots, dashes or underscores")
+		return invalid("iface", "use 1 to 15 letters, digits, dots, dashes or underscores, not starting with a dot or dash")
 	}
 	return nil
 }
