@@ -52,6 +52,14 @@ Honeygain is first; the app is built so more providers slot in.
 - The owner's other apps ship as a Containerfile, a compose file and a Podman Quadlet. This one
   does the same.
 
+## Confirmed by the owner
+
+- The device is a Raspberry Pi 4. Its OS already brings up `eth0.20`, `eth0.30` (VLANs on the
+  trunk port) and `wlan0` (Starlink) with addresses; the app only discovers them.
+- Rootful Podman (a system-wide Quadlet) or a root systemd service is acceptable.
+- Linux first; Windows later, mainly for Honeygain's content-delivery participation.
+- Direction A of the mockups is the look.
+
 ## Approaches considered
 
 1. **Kernel routing, per-connection container network (chosen).** Each connection gets its own
