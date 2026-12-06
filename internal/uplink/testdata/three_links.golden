@@ -1,0 +1,27 @@
+ip -4 route add blackhole default metric 4096 table 101
+ip -4 route add default via 192.168.20.1 dev eth0.20 metric 10 table 101
+ip -4 rule add priority 10001 from 10.89.1.0/24 lookup 101
+ip -4 route add blackhole default metric 4096 table 102
+ip -4 route add default via 192.168.30.1 dev eth0.30 metric 10 table 102
+ip -4 rule add priority 10002 from 10.89.2.0/24 lookup 102
+ip -4 route add blackhole default metric 4096 table 103
+ip -4 route add default via 192.168.1.1 dev wlan0 metric 10 table 103
+ip -4 rule add priority 10003 from 10.89.3.0/24 lookup 103
+nft -f - <<'EOF'
+table ip earnings
+delete table ip earnings
+table ip earnings {
+	chain postrouting {
+		type nat hook postrouting priority 100; policy accept;
+		ip saddr 10.89.1.0/24 oifname "eth0.20" masquerade
+		ip saddr 10.89.2.0/24 oifname "eth0.30" masquerade
+		ip saddr 10.89.3.0/24 oifname "wlan0" masquerade
+	}
+	chain forward {
+		type filter hook forward priority -10; policy accept;
+		ip saddr 10.89.1.0/24 oifname != "eth0.20" drop
+		ip saddr 10.89.2.0/24 oifname != "eth0.30" drop
+		ip saddr 10.89.3.0/24 oifname != "wlan0" drop
+	}
+}
+EOF
