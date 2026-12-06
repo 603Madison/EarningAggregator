@@ -29,7 +29,7 @@ readonly SPIKE_CT=ea-spike-curl
 readonly SPIKE_SUBNET=10.89.250.0/24
 readonly SPIKE_TABLE=350
 readonly SPIKE_PRIO=10250
-readonly HONEYGAIN_IMAGE=honeygain/honeygain
+readonly HONEYGAIN_IMAGE=docker.io/honeygain/honeygain
 readonly CURL_IMAGE=docker.io/curlimages/curl
 
 ECHO_URL=${ECHO_URL:-https://api.ipify.org}
@@ -49,7 +49,9 @@ CAP_RC=0
 
 # ---------------------------------------------------------------- helpers
 
-log() { printf 'pi-spike: %s\n' "$*" >&2; }
+# A dead stderr (a closed `| tee`) must never stop the script: SIGPIPE is
+# ignored once cleanup is armed, and a failed write is not an error.
+log() { printf 'pi-spike: %s\n' "$*" >&2 || true; }
 
 die() {
   log "$*"
@@ -165,10 +167,20 @@ resolve_earnings() {
 }
 
 # Prints why and returns 0 if the earnings service or container is running.
+# Any unit state except inactive, failed or not found counts as running: a
+# crash-looping unit shows "activating" (auto-restart) and could re-apply its
+# plan over slot 250 in the middle of the run.
 service_running() {
-  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet earnings 2>/dev/null; then
-    echo "the systemd service 'earnings' is active"
-    return 0
+  local state=""
+  if command -v systemctl >/dev/null 2>&1; then
+    state=$(systemctl is-active earnings 2>/dev/null)
+    case $state in
+      "" | inactive | failed | unknown | not-found) ;;
+      *)
+        echo "the systemd unit 'earnings' is $(oneline "$state")"
+        return 0
+        ;;
+    esac
   fi
   if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx earnings; then
     echo "the container 'earnings' is running"
@@ -196,17 +208,19 @@ stop_tcpdump() {
 }
 
 cleanup() {
-  log "cleaning up: container $SPIKE_CT, network $SPIKE_NET, rule $SPIKE_PRIO, table $SPIKE_TABLE, nft table ip earnings"
   stop_tcpdump
   cleanup_net
   if [[ -n $WORKDIR && -d $WORKDIR ]]; then rm -rf -- "$WORKDIR"; fi
+  log "cleanup done: container $SPIKE_CT, network $SPIKE_NET, rule $SPIKE_PRIO, table $SPIKE_TABLE, nft table ip earnings"
   return 0
 }
 
-# finish <status>: runs cleanup once (not interruptible), then exits.
+# finish <status>: runs cleanup once (not interruptible), then exits. PIPE is
+# ignored too: if the terminal or a `| tee` is gone, no write may kill the
+# script before the removal steps have run.
 finish() {
   local rc=$1
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP PIPE
   trap - EXIT
   cleanup
   exit "$rc"
@@ -435,6 +449,7 @@ main() {
   fi
 
   WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/pi-spike.XXXXXX") || die "cannot create a temporary directory"
+  trap '' PIPE
   trap 'finish $?' EXIT
   trap 'finish 1' INT TERM HUP
   cleanup_net

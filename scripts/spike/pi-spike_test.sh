@@ -63,7 +63,7 @@ mkstub() { # name, body
 
 mkstub id 'if [[ ${1-} == -u ]]; then echo "${STUB_UID:-0}"; else exit 1; fi'
 mkstub nft 'exit 0'
-mkstub systemctl '[[ -n ${STUB_SVC_ACTIVE:-} ]] && exit 0; exit 3'
+mkstub systemctl 'st=${STUB_SVC_STATE:-inactive}; echo "$st"; [[ $st == active ]] && exit 0; exit 3'
 mkstub ip '
 case "$*" in
   "link show dev "*) [[ -n ${STUB_NO_IFACE:-} ]] && exit 1; exit 0 ;;
@@ -173,6 +173,7 @@ assert_eq "happy: cleanup is the last five calls" "$EXPECT_CLEANUP" "$(printf '%
 assert_has "happy: real default route deleted" "ip -4 route del default via 192.168.8.1 dev eth1 metric 10 table 350" "$CALLS"
 assert_has "happy: plan asked for slot 250" "earnings plan --slot 250 --iface eth1 --gateway 192.168.8.1" "$CALLS"
 assert_has "happy: network flags" "podman network create --subnet 10.89.250.0/24 --disable-dns ea-spike" "$CALLS"
+assert_has "happy: honeygain image fully qualified" "podman run --rm docker.io/honeygain/honeygain -tou-get" "$CALLS"
 assert_has "happy: container resolvers" "--dns 1.1.1.1 --dns 9.9.9.9" "$CALLS"
 assert_has "happy: notice on stderr" 'nft table "ip earnings"' "$ERR"
 
@@ -255,14 +256,25 @@ reset; refuses "gateway v6" eth1 fe80::1
 reset; refuses "gateway octal" eth1 192.168.08.1
 reset; export STUB_UID=1000; refuses "not root" eth1 192.168.8.1
 reset; export STUB_NO_IFACE=1; refuses "missing iface" eth1 192.168.8.1
-reset; export STUB_SVC_ACTIVE=1; refuses "service active" eth1 192.168.8.1
+reset; export STUB_SVC_STATE=active; refuses "service active" eth1 192.168.8.1
 assert_has "service active: says how to proceed" "Stop it first" "$ERR"
+# Any state but inactive/failed counts as running: a crash-looping unit shows
+# "activating" (auto-restart) and could re-apply its plan over slot 250 mid-run.
+for st in activating deactivating reloading maintenance; do
+  reset; export STUB_SVC_STATE=$st; refuses "service $st" eth1 192.168.8.1
+  assert_has "service $st: names the state" "$st" "$ERR"
+done
+for st in inactive failed; do
+  reset; export STUB_SVC_STATE=$st
+  run_script eth1 192.168.8.1
+  assert_eq "service $st: runs" 0 "$RC"
+done
 reset; export STUB_CT_EARNINGS=1; refuses "container active" eth1 192.168.8.1
 reset; export EARNINGS_BIN=$T/nope; refuses "no binary" eth1 192.168.8.1
 reset; export ECHO_URL='-o/etc/passwd'; refuses "bad echo url" eth1 192.168.8.1
 
 # SPIKE_FORCE lets it run with the service active, with a warning.
-reset; export STUB_SVC_ACTIVE=1 SPIKE_FORCE=1
+reset; export STUB_SVC_STATE=activating SPIKE_FORCE=1
 run_script eth1 192.168.8.1
 assert_eq "force: rc" 0 "$RC"
 assert_has "force: warns" "WARNING" "$ERR"
@@ -294,6 +306,58 @@ rm -rf "$STATE"; mkdir -p "$STATE"; : >"$STATE/calls"
 assert_eq "sigterm: rc" 1 "$(cat "$STATE/rc")"
 assert_eq "sigterm: cleanup ran last" "$EXPECT_CLEANUP" "$(tail -n 5 "$STATE/calls")"
 assert_eq "sigterm: no further checks printed" "" "$(cat "$STATE/out")"
+
+# A dead output pipe (ssh dropped under `... 2>&1 | tee spike.log`) must not
+# stop the cleanup. run_dead_pipe <both|stderr> <signal|-> args...: the reader
+# takes the first byte and exits, so every later write hits a broken pipe.
+# "both" sends stdout and stderr into it (the tee shape); "stderr" only stderr.
+# With a signal, the script is in its slow first step when the signal arrives
+# and handles it afterwards, after the pipe is already dead.
+run_dead_pipe() {
+  local mode=$1 sig=$2
+  shift 2
+  rm -rf "$STATE"; mkdir -p "$STATE"; : >"$STATE/calls"
+  local fifo=$STATE/pipe
+  mkfifo "$fifo"
+  head -c 1 <"$fifo" >/dev/null &
+  local reader=$!
+  (
+    cd "$T/nobin" || exit 99
+    export STUB_STATE=$STATE STUB_CALLS=$STATE/calls PATH="$STUB:$PATH"
+    [[ $sig == - ]] || export STUB_HANG=2
+    if [[ $mode == both ]]; then
+      bash "$SCRIPT" "$@" </dev/null >"$fifo" 2>&1 &
+    else
+      bash "$SCRIPT" "$@" </dev/null >"$STATE/out" 2>"$fifo" &
+    fi
+    pid=$!
+    if [[ $sig != - ]]; then
+      sleep 1
+      kill -"$sig" "$pid"
+    fi
+    wait "$pid"
+    echo $? >"$STATE/rc"
+  )
+  wait "$reader" 2>/dev/null
+  RC=$(cat "$STATE/rc")
+  OUT=$(cat "$STATE/out" 2>/dev/null)
+  CALLS=$(cat "$STATE/calls")
+}
+reset
+run_dead_pipe both HUP eth1 192.168.8.1
+assert_eq "dead pipe, HUP, both fds: rc" 1 "$RC"
+assert_eq "dead pipe, HUP, both fds: cleanup ran in order" "$EXPECT_CLEANUP" "$(printf '%s\n' "$CALLS" | tail -n 5)"
+run_dead_pipe stderr HUP eth1 192.168.8.1
+assert_eq "dead pipe, HUP, stderr: rc" 1 "$RC"
+assert_eq "dead pipe, HUP, stderr: cleanup ran in order" "$EXPECT_CLEANUP" "$(printf '%s\n' "$CALLS" | tail -n 5)"
+run_dead_pipe stderr - eth1 192.168.8.1
+assert_eq "dead pipe from the start, stderr: rc" 0 "$RC"
+assert_eq "dead pipe from the start, stderr: all checks ran" 5 "$(printf '%s\n' "$OUT" | grep -cE '^(PASS|FAIL|SKIP) [a-z-]+: ')"
+assert_eq "dead pipe from the start, stderr: cleanup ran in order" "$EXPECT_CLEANUP" "$(printf '%s\n' "$CALLS" | tail -n 5)"
+run_dead_pipe both - eth1 192.168.8.1
+assert_eq "dead pipe from the start, both fds: rc" 0 "$RC"
+assert_has "dead pipe from the start, both fds: kill-switch ran" "ip -4 route del default via 192.168.8.1" "$CALLS"
+assert_eq "dead pipe from the start, both fds: cleanup ran in order" "$EXPECT_CLEANUP" "$(printf '%s\n' "$CALLS" | tail -n 5)"
 
 printf '%d passed, %d failed\n' "$pass" "$failed"
 (( failed == 0 ))

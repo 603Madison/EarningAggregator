@@ -16,8 +16,10 @@ the script itself.
   container). The routing plan the script applies deletes the ip rules and
   flushes the routing tables of every slot (1..250) and replaces the nft table
   `ip earnings`, so a running service would lose its rules. The script refuses
-  to start if the service or a container named `earnings` is running, unless
-  `SPIKE_FORCE=1` is set; then it removes those rules too.
+  to start if the `earnings` unit is in any state other than `inactive` or
+  `failed` (so `activating`, which a crash-looping unit shows, also counts) or
+  a container named `earnings` is running, unless `SPIKE_FORCE=1` is set; then
+  it removes those rules too.
 - Needs root, `podman`, `ip`, `nft`, `curl` and `timeout`. `tcpdump` is
   optional (`dns-pinned` is skipped without it).
 - Build the binary: `go build -o earnings ./cmd/earnings` (on another machine:
@@ -48,10 +50,10 @@ container `ea-spike-curl`; ip rule priority `10250` and routing table `350`
 through the plan, rules 10001..10250, tables 101..350 and
 `net.ipv4.ip_forward=1` (left on).
 
-On any exit, including Ctrl-C, it removes, in this order and ignoring
-failures: the container, the network, rule 10250, table 350 and the nft table
-`ip earnings`. After a power cut mid-run, run it again: it clears leftovers
-first.
+On any exit, including Ctrl-C, a hangup and a dead `2>&1 | tee spike.log`
+pipe, it removes, in this order and ignoring failures: the container, the
+network, rule 10250, table 350 and the nft table `ip earnings`. After a power
+cut mid-run, run it again: it clears leftovers first.
 
 Output on stdout is exactly one line per check, in this order:
 
@@ -64,8 +66,9 @@ else 0 (2 if it refused to start).
 
 ## The checks
 
-**1. `arch-image`** runs `podman run --rm honeygain/honeygain -tou-get`.
-PASS proves the image runs on this CPU and knows that flag. On FAIL the line
+**1. `arch-image`** runs `podman run --rm docker.io/honeygain/honeygain
+-tou-get` (fully qualified, because the script closes stdin and podman could
+not ask which registry to use). PASS proves the image runs on this CPU and knows that flag. On FAIL the line
 carries the last line of output, the image architecture and `uname -m`:
 
 - image `amd64` on an `aarch64` host, or `exec format error`: the image is not
