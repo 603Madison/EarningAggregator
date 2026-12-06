@@ -159,7 +159,7 @@
 - Produces: `Field{Key, Label string; Secret bool}`; `DeviceSpec{Name string; Slot int}`; `Earnings{TodayUSD, BalanceUSD float64}`; errors `ErrTermsNotAccepted`, `ErrMissingField`, `ErrNotSupported`.
 - Produces: `Provider` with `ID() string`, `Name() string`, `TermsURL() string`, `Fields() []Field`, `Container(acct store.Account, dev DeviceSpec) (engine.ContainerSpec, error)`, `Earnings(ctx, acct store.Account) (Earnings, error)`.
 - Produces: `Registry`: `NewRegistry(ps ...Provider) *Registry`, `Get(id string) (Provider, bool)`, `All() []Provider` (sorted by ID).
-- Produces: `honeygain.New() provider.Provider`: ID `honeygain`, name `Honeygain`, terms URL `https://honeygain.com/terms-of-use`, fields `email` (plain) and `password` (secret), container name `ea-honeygain-<slot>`, image `honeygain/honeygain`, memory 256 MiB, `Earnings` returns `ErrNotSupported` until the spike says otherwise.
+- Produces: `honeygain.New() provider.Provider`: ID `honeygain`, name `Honeygain`, terms URL `https://honeygain.com/terms-of-use`, fields `email` (plain) and `password` (secret), container name `ea-honeygain-<slot>`, image `docker.io/honeygain/honeygain` (fully qualified: podman cannot resolve a short name without a TTY), memory 256 MiB, `Earnings` returns `ErrNotSupported` until the spike says otherwise.
 
 - [ ] **Step 1: Write failing tests:** `Container` args are exactly `["-tou-accept","-email",E,"-pass",P,"-device",N]`; a password of `-p "a b" 'c'` and one with unicode arrive as a single unchanged element; missing email → `ErrMissingField`; `TermsAcceptedAt == nil` → `ErrTermsNotAccepted`; `Earnings` → `ErrNotSupported`; registry returns providers sorted. (Review Focus 4)
 - [ ] **Step 2:** `go test ./internal/provider/...` fails.
