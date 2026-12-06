@@ -129,6 +129,12 @@ func Open(path string, box *secrets.Box) (*Store, error) {
 	if box == nil {
 		return nil, errors.New("store: a secrets box is required")
 	}
+	// Create the file 0600 before SQLite sees it. SQLite gives the -wal and -shm
+	// sidecars the main file's mode, so creating it here (instead of chmod after
+	// the fact) keeps all three owner-only from the first byte written.
+	if err := restrictFiles(path); err != nil {
+		return nil, fmt.Errorf("store: %w", err)
+	}
 	// Pragmas in the DSN apply to every connection the pool opens, which is
 	// what makes foreign_keys (a per-connection setting) reliable.
 	q := url.Values{}
@@ -149,11 +155,27 @@ func Open(path string, box *secrets.Box) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("store: %w", err)
-	}
 	return s, nil
+}
+
+// restrictFiles makes the database file (creating it empty if missing) and any
+// WAL sidecar already on disk readable by the owner only. A database or a crash
+// leftover from an older build may carry looser modes, so existing files are
+// tightened rather than trusted.
+func restrictFiles(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close closes the database, checkpointing the write-ahead log.

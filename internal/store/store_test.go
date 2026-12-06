@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -102,15 +103,60 @@ func TestOpen_RefusesNewerDatabase(t *testing.T) {
 	}
 }
 
-func TestOpen_DatabaseFileIs0600(t *testing.T) {
+// withUmask22 pins the umask for a test so "world-readable by default" is the
+// condition under test whatever the environment's umask is. Tests here do not
+// run in parallel, so changing the process-wide value is safe.
+func withUmask22(t *testing.T) {
+	t.Helper()
+	old := syscall.Umask(0o022)
+	t.Cleanup(func() { syscall.Umask(old) })
+}
+
+// assertOwnerOnly requires the database file and both WAL sidecars to exist and
+// be 0600: the sidecars hold recent pages of settings (admin.hash), events and
+// connections, so they are as sensitive as the main file.
+func assertOwnerOnly(t *testing.T, dbPath string) {
+	t.Helper()
+	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("%s: %v", filepath.Base(p), err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode = %v, want 0600", filepath.Base(p), info.Mode().Perm())
+		}
+	}
+}
+
+func TestOpen_FreshDatabaseAndSidecarsAre0600(t *testing.T) {
+	withUmask22(t)
 	f := newFixture(t)
-	info, err := os.Stat(f.dbPath)
-	if err != nil {
+	if err := f.st.SetSetting(context.Background(), "theme", "violet"); err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("database mode = %v, want 0600", info.Mode().Perm())
+	assertOwnerOnly(t, f.dbPath)
+}
+
+func TestOpen_TightensExistingLooseFiles(t *testing.T) {
+	withUmask22(t)
+	f := newFixture(t)
+	f.st.Close() // a clean close removes the sidecars; recreate what a crash leaves
+	f.st = nil
+	for _, p := range []string{f.dbPath, f.dbPath + "-wal", f.dbPath + "-shm"} {
+		if _, err := os.Stat(p); err != nil {
+			if err := os.WriteFile(p, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(p, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
+	f.reopen()
+	if err := f.st.SetSetting(context.Background(), "theme", "violet"); err != nil {
+		t.Fatal(err)
+	}
+	assertOwnerOnly(t, f.dbPath)
 }
 
 // Review Focus 4: names are validated in the store, so no caller can skip it.
