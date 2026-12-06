@@ -53,7 +53,7 @@ func threeLinks() []Conn {
 
 func TestPlan_Golden_ThreeLinks(t *testing.T) {
 	p := mustPlan(t, threeLinks())
-	got := render(p.Commands()[1:])
+	got := render(p.Commands()[2:])
 	path := filepath.Join("testdata", "three_links.golden")
 	if *update {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
@@ -65,7 +65,7 @@ func TestPlan_Golden_ThreeLinks(t *testing.T) {
 		t.Fatalf("read golden (run with -update to create): %v", err)
 	}
 	if got != string(want) {
-		t.Errorf("Commands()[1:] mismatch\n--- got\n%s\n--- want\n%s", got, want)
+		t.Errorf("Commands()[2:] mismatch\n--- got\n%s\n--- want\n%s", got, want)
 	}
 }
 
@@ -80,7 +80,7 @@ func TestPlan_Helpers(t *testing.T) {
 
 func TestPlan_FlushBatch(t *testing.T) {
 	for _, conns := range [][]Conn{nil, threeLinks()} {
-		c := mustPlan(t, conns).Commands()[0]
+		c := mustPlan(t, conns).Commands()[1]
 		if !c.BestEffort {
 			t.Error("flush command must be BestEffort")
 		}
@@ -105,6 +105,17 @@ func TestPlan_FlushBatch(t *testing.T) {
 		if len(want) != 0 {
 			t.Errorf("missing %d flush lines", len(want))
 		}
+		lastDel, firstFlush := -1, len(lines)
+		for i, l := range lines {
+			if strings.HasPrefix(l, "-4 rule del ") {
+				lastDel = i
+			} else if strings.HasPrefix(l, "-4 route flush ") && i < firstFlush {
+				firstFlush = i
+			}
+		}
+		if lastDel > firstFlush {
+			t.Errorf("rule del line %d comes after route flush line %d", lastDel, firstFlush)
+		}
 	}
 }
 
@@ -125,7 +136,7 @@ func TestPlan_LinkDown_KeepsRuleAndBlackholeOnly(t *testing.T) {
 		if !reflect.DeepEqual(p.Routes, wantRoutes) {
 			t.Errorf("%+v: Routes = %+v", c, p.Routes)
 		}
-		got := render(p.Commands()[1:3])
+		got := render(p.Commands()[2:4])
 		want := "ip -4 route add blackhole default metric 4096 table 104\n" +
 			"ip -4 rule add priority 10004 from 10.89.4.0/24 lookup 104\n"
 		if got != want {
@@ -133,15 +144,15 @@ func TestPlan_LinkDown_KeepsRuleAndBlackholeOnly(t *testing.T) {
 		}
 		cmds := p.Commands()
 		if len(cmds) != 4 {
-			t.Errorf("%+v: %d commands, want 4 (flush, blackhole, rule, nft)", c, len(cmds))
+			t.Errorf("%+v: %d commands, want 4 (nft, flush, blackhole, rule)", c, len(cmds))
 		}
-		for _, cmd := range cmds[1:] {
+		for _, cmd := range cmds {
 			if strings.Contains(strings.Join(cmd.Args, " "), " via ") {
 				t.Errorf("%+v: down/unknown link got a via route: %q", c, cmd.Args)
 			}
 		}
 		// The nft barrier still holds for a down link.
-		if nft := cmds[len(cmds)-1].Stdin; !strings.Contains(nft, `ip saddr 10.89.4.0/24 oifname != "eth0.20" drop`) {
+		if nft := cmds[0].Stdin; !strings.Contains(nft, `ip saddr 10.89.4.0/24 oifname != "eth0.20" drop`) {
 			t.Errorf("%+v: nft lacks forward drop:\n%s", c, nft)
 		}
 	}
@@ -177,20 +188,23 @@ func TestPlan_GatewayChange_NewRoute(t *testing.T) {
 	}
 }
 
-func TestPlan_NoConns_OnlyFlush(t *testing.T) {
+func TestPlan_NoConns_NoPerConnectionCommands(t *testing.T) {
 	p := mustPlan(t, nil)
 	if len(p.Rules) != 0 || len(p.Routes) != 0 {
 		t.Errorf("Rules=%v Routes=%v, want none", p.Rules, p.Routes)
 	}
 	cmds := p.Commands()
 	if len(cmds) != 2 {
-		t.Fatalf("got %d commands, want 2 (ip flush, nft reset):\n%s", len(cmds), render(cmds))
+		t.Fatalf("got %d commands, want 2 (nft reset, ip flush):\n%s", len(cmds), render(cmds))
 	}
-	if !reflect.DeepEqual(cmds[1].Args, []string{"nft", "-f", "-"}) {
-		t.Errorf("second command = %q", cmds[1].Args)
+	if !reflect.DeepEqual(cmds[0].Args, []string{"nft", "-f", "-"}) {
+		t.Errorf("first command = %q", cmds[0].Args)
+	}
+	if !reflect.DeepEqual(cmds[1].Args, []string{"ip", "-force", "-batch", "-"}) || !cmds[1].BestEffort {
+		t.Errorf("second command = %+v, want best-effort flush batch", cmds[1].Args)
 	}
 	want := "table ip earnings\ndelete table ip earnings\n"
-	if cmds[1].Stdin != want || p.NFT != want {
+	if cmds[0].Stdin != want || p.NFT != want {
 		t.Errorf("nft = %q, want %q", cmds[1].Stdin, want)
 	}
 }
@@ -216,7 +230,6 @@ func TestPlan_InvalidSlotOrDuplicate_Error(t *testing.T) {
 		"negative slot":  {{Slot: -1, Iface: "eth0"}},
 		"duplicate slot": {{Slot: 1, Iface: "eth0"}, {Slot: 1, Iface: "eth1"}},
 		"duplicate if":   {{Slot: 1, Iface: "eth0"}, {Slot: 2, Iface: "eth0"}},
-		"ipv6 gateway":   {{Slot: 1, Iface: "eth0", LinkUp: true, Gateway: netip.MustParseAddr("fe80::1")}},
 	}
 	for name, conns := range cases {
 		if _, err := BuildPlan(conns); err == nil {
@@ -242,5 +255,50 @@ func TestPlan_Deterministic(t *testing.T) {
 	}
 	if !reflect.DeepEqual(pa.Commands(), pa.Commands()) {
 		t.Error("Commands not stable across calls")
+	}
+}
+
+func TestPlan_NFTFirst(t *testing.T) {
+	for _, conns := range [][]Conn{nil, threeLinks()} {
+		p := mustPlan(t, conns)
+		c := p.Commands()[0]
+		if !reflect.DeepEqual(c.Args, []string{"nft", "-f", "-"}) {
+			t.Errorf("Commands()[0].Args = %q, want nft -f -", c.Args)
+		}
+		if c.Stdin != p.NFT {
+			t.Errorf("Commands()[0].Stdin != Plan.NFT")
+		}
+		if c.BestEffort {
+			t.Error("nft must not be BestEffort")
+		}
+	}
+}
+
+func TestPlan_NonIPv4Gateway_TreatedAsUnknown(t *testing.T) {
+	conns := []Conn{
+		{Slot: 1, Iface: "eth0", LinkUp: true, Gateway: netip.MustParseAddr("fe80::1")},
+		{Slot: 2, Iface: "eth1", LinkUp: true, Gateway: netip.MustParseAddr("192.168.2.1")},
+		{Slot: 3, Iface: "eth2", LinkUp: true, Gateway: netip.MustParseAddr("::ffff:192.168.3.1")},
+	}
+	p := mustPlan(t, conns)
+	if len(p.Rules) != 3 {
+		t.Errorf("Rules = %+v, want 3", p.Rules)
+	}
+	wantRoutes := []Route{
+		{Table: 101, Blackhole: true, Metric: 4096},
+		{Table: 102, Blackhole: true, Metric: 4096},
+		{Table: 102, Dev: "eth1", Via: netip.MustParseAddr("192.168.2.1"), Metric: 10},
+		{Table: 103, Blackhole: true, Metric: 4096},
+		{Table: 103, Dev: "eth2", Via: netip.MustParseAddr("192.168.3.1"), Metric: 10},
+	}
+	if !reflect.DeepEqual(p.Routes, wantRoutes) {
+		t.Errorf("Routes =\n%+v\nwant\n%+v", p.Routes, wantRoutes)
+	}
+	out := render(p.Commands())
+	if !strings.Contains(out, "ip -4 route add default via 192.168.3.1 dev eth2 metric 10 table 103\n") {
+		t.Errorf("mapped gateway not rendered as plain IPv4:\n%s", out)
+	}
+	if strings.Contains(out, "fe80") || strings.Contains(out, "::ffff") {
+		t.Errorf("IPv6 text reached commands:\n%s", out)
 	}
 }

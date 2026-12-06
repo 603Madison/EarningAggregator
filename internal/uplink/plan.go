@@ -105,9 +105,6 @@ func BuildPlan(conns []Conn) (Plan, error) {
 		if ifaces[c.Iface] {
 			return Plan{}, fmt.Errorf("uplink: duplicate interface %q", c.Iface)
 		}
-		if c.Gateway.IsValid() && !c.Gateway.Is4() {
-			return Plan{}, fmt.Errorf("uplink: slot %d: gateway %s is not IPv4", c.Slot, c.Gateway)
-		}
 		slots[c.Slot] = true
 		ifaces[c.Iface] = true
 	}
@@ -117,8 +114,10 @@ func BuildPlan(conns []Conn) (Plan, error) {
 		t := TableID(c.Slot)
 		p.Rules = append(p.Rules, Rule{Priority: rulePriority(c.Slot), From: Subnet(c.Slot), Table: t})
 		p.Routes = append(p.Routes, Route{Table: t, Blackhole: true, Metric: BlackholeMetric})
-		if c.LinkUp && c.Gateway.IsValid() {
-			p.Routes = append(p.Routes, Route{Table: t, Dev: c.Iface, Via: c.Gateway, Metric: GatewayMetric})
+		// An IPv4-mapped gateway counts as IPv4; any other non-IPv4 gateway
+		// is treated as unknown, leaving only the blackhole.
+		if gw := c.Gateway.Unmap(); c.LinkUp && gw.Is4() {
+			p.Routes = append(p.Routes, Route{Table: t, Dev: c.Iface, Via: gw, Metric: GatewayMetric})
 		}
 	}
 	p.NFT = buildNFT(sorted)
@@ -154,12 +153,15 @@ func buildNFT(conns []Conn) string {
 
 // Commands returns the commands that bring the system to exactly this plan:
 //
-//  1. a best-effort ip batch that deletes every rule and flushes every table
+//  1. nft -f - with Plan.NFT, replacing the earnings table atomically. It
+//     goes first because its forward drop depends only on oifname, so every
+//     subnet is already fenced to its own interface during the flush below,
+//     even on first apply or after an interface change;
+//  2. a best-effort ip batch that deletes every rule and flushes every table
 //     this app could own (slots 1..250), clearing stale state;
-//  2. per table, sorted by slot: the blackhole default, the real default if
+//  3. per table, sorted by slot: the blackhole default, the real default if
 //     any, and only then the rule that sends the subnet to the table, so a
-//     rule never points at a table without its blackhole;
-//  3. nft -f - with Plan.NFT, replacing the earnings table atomically.
+//     rule never points at a table without its blackhole.
 func (p Plan) Commands() []Cmd {
 	var flush strings.Builder
 	for s := MinSlot; s <= MaxSlot; s++ {
@@ -168,7 +170,10 @@ func (p Plan) Commands() []Cmd {
 	for s := MinSlot; s <= MaxSlot; s++ {
 		fmt.Fprintf(&flush, "-4 route flush table %d\n", TableID(s))
 	}
-	cmds := []Cmd{{Args: []string{"ip", "-force", "-batch", "-"}, Stdin: flush.String(), BestEffort: true}}
+	cmds := []Cmd{
+		{Args: []string{"nft", "-f", "-"}, Stdin: p.NFT},
+		{Args: []string{"ip", "-force", "-batch", "-"}, Stdin: flush.String(), BestEffort: true},
+	}
 
 	for _, r := range p.Rules {
 		for _, rt := range p.Routes {
@@ -185,7 +190,5 @@ func (p Plan) Commands() []Cmd {
 		}
 		cmds = append(cmds, Cmd{Args: []string{"ip", "-4", "rule", "add", "priority", strconv.Itoa(r.Priority), "from", r.From.String(), "lookup", strconv.Itoa(r.Table)}})
 	}
-
-	cmds = append(cmds, Cmd{Args: []string{"nft", "-f", "-"}, Stdin: p.NFT})
 	return cmds
 }
