@@ -31,7 +31,7 @@ func (s *Store) UpsertDevice(ctx context.Context, connID int64, provider, name s
 	if err := validateProvider(provider); err != nil {
 		return Device{}, err
 	}
-	if err := validateDeviceName(name); err != nil {
+	if err := ValidateDeviceName(name); err != nil {
 		return Device{}, err
 	}
 	if w != WantedRunning && w != WantedPaused {

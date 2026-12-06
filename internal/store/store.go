@@ -91,7 +91,11 @@ func validateIface(s string) error {
 	return nil
 }
 
-func validateDeviceName(s string) error {
+// ValidateDeviceName checks a provider device name. It reaches the provider
+// client as one command-line argument and shows on the provider's dashboard, so
+// it is strictly checked; providers call this same rule. The error is an
+// *InvalidError naming the field "name".
+func ValidateDeviceName(s string) error {
 	if !deviceNameRE.MatchString(s) {
 		return invalid("name", "use 1 to 32 letters, digits, dots, dashes or underscores, starting with a letter or digit; no spaces")
 	}

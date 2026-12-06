@@ -776,3 +776,18 @@ func TestNamesLaterTasksUse(t *testing.T) {
 		t.Fatalf("UpsertDevice(honeygain): %v", err)
 	}
 }
+
+func TestValidateDeviceName(t *testing.T) {
+	for _, ok := range []string{"a", "pi-line1", "Pi.line_2", strings.Repeat("a", 32)} {
+		if err := ValidateDeviceName(ok); err != nil {
+			t.Errorf("ValidateDeviceName(%q) = %v, want nil", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "has space", "ünï", "-dash", ".dot", strings.Repeat("a", 33), "new\nline", "trailing\n"} {
+		err := ValidateDeviceName(bad)
+		var inv *InvalidError
+		if !errors.As(err, &inv) || inv.Field != "name" {
+			t.Errorf("ValidateDeviceName(%q) = %v, want an InvalidError for field name", bad, err)
+		}
+	}
+}
